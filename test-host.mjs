@@ -33,7 +33,9 @@ async function harness({ live = false, cacheTable = true, withLog = true } = {})
   let isLive = live
   let handler
   let admitResult
-  const refuse = (rejection) => { admitResult = { rejection } }
+  let admitThrows
+  const refuse = (rejection) => { admitResult = { rejection }; admitThrows = undefined }
+  const throwFrom = (message) => { admitThrows = new Error(message) }
 
   const workspace = {
     sessionIds: [id, keepId],
@@ -55,7 +57,12 @@ async function harness({ live = false, cacheTable = true, withLog = true } = {})
 
   const ctx = {
     connection: {
-      admit: () => admitResult ?? { peer: { id: 'desktop-test' } },
+      // Matches the Host signature: admit(request) -> { peer } | { rejection: 401 | 403 | 503 }.
+      admit(request) {
+        assert.equal(typeof request?.headers, 'object', 'admit receives the request')
+        if (admitThrows !== undefined) throw admitThrows
+        return admitResult ?? { peer: { principal: { id: 'desktop-test' } } }
+      },
     },
     sessionPersistence: { root, stat: async () => undefined },
     sessions: { get: () => undefined },
@@ -99,7 +106,7 @@ async function harness({ live = false, cacheTable = true, withLog = true } = {})
   }
 
   const cleanup = () => rm(base, { recursive: true, force: true })
-  return { root, session, keep: join(project, keepId), cacheFile, seen, call, cleanup, refuse }
+  return { root, session, keep: join(project, keepId), cacheFile, seen, call, cleanup, refuse, throwFrom }
 }
 
 const exists = async (path) => stat(path).then(() => true, () => false)
@@ -122,8 +129,30 @@ const exists = async (path) => stat(path).then(() => true, () => false)
   assert.equal(result.status, 403)
   assert.equal(result.body.ok, false)
   assert.equal(result.body.error.message, 'The delete request did not pass the origin and confirmation checks.')
+  assert.equal(result.body.error.detail, 'admit rejected the request (403)')
   assert.equal(await exists(h.session), true)
   assert.deepEqual(h.seen.detached, [])
+  await h.cleanup()
+}
+
+// 1c. An error thrown by admit denies the request, shows its text, and removes nothing.
+{
+  const h = await harness()
+  h.throwFrom('boom from admit')
+  const result = await h.call()
+  assert.equal(result.status, 403)
+  assert.equal(result.body.error.detail, 'admit threw: boom from admit')
+  assert.equal(await exists(h.session), true)
+  await h.cleanup()
+}
+
+// 1d. A missing confirmation header is refused even when admit approves.
+{
+  const h = await harness()
+  const result = await h.call({ confirmation: false })
+  assert.equal(result.status, 403)
+  assert.equal(result.body.error.detail, undefined)
+  assert.equal(await exists(h.session), true)
   await h.cleanup()
 }
 

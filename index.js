@@ -155,14 +155,24 @@ async function readJsonBody(request) {
 
 /**
  * Ask the Host's official connection admission (source policy + credentials).
- * It is the only trust decision: a missing or unusable connection service
- * fails closed, and no Origin-header fallback is applied.
+ * `admit` returns `{ peer }` on success or `{ rejection: 401 | 403 | 503 }`.
+ * It is the only trust decision: a missing service, an unexpected result, or a
+ * thrown error all deny the request, and no Origin-header fallback is applied.
+ * Returns `{ ok: true }` or `{ ok: false, detail }`, where `detail` is safe to show.
  */
-function isTrustedRequest(ctx, request) {
+function admitRequest(ctx, request) {
   const connection = ctx.connection
-  if (typeof connection?.admit !== 'function') return false
-  const admission = connection.admit(request)
-  return admission !== undefined && 'peer' in admission
+  if (typeof connection?.admit !== 'function') {
+    return { ok: false, detail: 'connection.admit is not available' }
+  }
+  try {
+    const admission = connection.admit(request)
+    if (admission !== undefined && admission !== null && 'peer' in admission) return { ok: true }
+    const rejection = admission?.rejection
+    return { ok: false, detail: `admit rejected the request (${rejection ?? 'no result'})` }
+  } catch (error) {
+    return { ok: false, detail: `admit threw: ${error instanceof Error ? error.message : String(error)}` }
+  }
 }
 
 async function serveDeleteRequest({ ctx, deleteSession }, request, response) {
@@ -170,8 +180,11 @@ async function serveDeleteRequest({ ctx, deleteSession }, request, response) {
     sendJson(response, 405, failure('method-not-allowed', 'Only POST can delete a session.'))
     return
   }
-  if (!isTrustedRequest(ctx, request) || request.headers[CONFIRMATION_HEADER] !== CONFIRMATION) {
-    sendJson(response, 403, failure('forbidden', 'The delete request did not pass the origin and confirmation checks.'))
+  const admission = admitRequest(ctx, request)
+  if (!admission.ok || request.headers[CONFIRMATION_HEADER] !== CONFIRMATION) {
+    const denied = failure('forbidden', 'The delete request did not pass the origin and confirmation checks.')
+    if (!admission.ok) denied.error.detail = admission.detail
+    sendJson(response, 403, denied)
     return
   }
   const contentType = request.headers['content-type']
