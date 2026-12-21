@@ -12,7 +12,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { setTimeout as delay } from 'node:timers/promises'
 
 export const name = 'session-remover'
-export const inject = ['webServer', 'sessionPersistence', 'sessions', 'agents', 'workspaceRegistry']
+export const inject = ['connection', 'webServer', 'sessionPersistence', 'sessions', 'agents', 'workspaceRegistry']
 
 const ROUTE = '/plugins/session-remover/delete'
 const CONFIRMATION_HEADER = 'x-session-remover-confirmation'
@@ -154,17 +154,15 @@ async function readJsonBody(request) {
 }
 
 /**
- * Prefer the Host's own request fence: it also admits the desktop app's
- * forwarded requests, which carry no Origin header.
+ * Ask the Host's official connection admission (source policy + credentials).
+ * It is the only trust decision: a missing or unusable connection service
+ * fails closed, and no Origin-header fallback is applied.
  */
 function isTrustedRequest(ctx, request) {
-  const connection = typeof ctx.get === 'function' ? ctx.get('connection') : undefined
-  if (typeof connection?.requestRejection === 'function') {
-    return connection.requestRejection(request) === undefined
-  }
-  const host = request.headers.host
-  return typeof host === 'string'
-    && (request.headers.origin === `http://${host}` || request.headers.origin === `https://${host}`)
+  const connection = ctx.connection
+  if (typeof connection?.admit !== 'function') return false
+  const admission = connection.admit(request)
+  return admission !== undefined && 'peer' in admission
 }
 
 async function serveDeleteRequest({ ctx, deleteSession }, request, response) {
@@ -173,7 +171,7 @@ async function serveDeleteRequest({ ctx, deleteSession }, request, response) {
     return
   }
   if (!isTrustedRequest(ctx, request) || request.headers[CONFIRMATION_HEADER] !== CONFIRMATION) {
-    sendJson(response, 403, failure('forbidden', `Rejected: ${ctx.get?.('connection')?.requestRejection?.(request)} | header: ${request.headers[CONFIRMATION_HEADER]}`))
+    sendJson(response, 403, failure('forbidden', 'The delete request did not pass the origin and confirmation checks.'))
     return
   }
   const contentType = request.headers['content-type']

@@ -32,6 +32,8 @@ async function harness({ live = false, cacheTable = true, withLog = true } = {})
   const seen = { detached: [], unpinned: [], unarchived: [], cacheDeleted: [], warnings: [] }
   let isLive = live
   let handler
+  let admitResult
+  const refuse = (rejection) => { admitResult = { rejection } }
 
   const workspace = {
     sessionIds: [id, keepId],
@@ -52,6 +54,9 @@ async function harness({ live = false, cacheTable = true, withLog = true } = {})
   }
 
   const ctx = {
+    connection: {
+      admit: () => admitResult ?? { peer: { id: 'desktop-test' } },
+    },
     sessionPersistence: { root, stat: async () => undefined },
     sessions: { get: () => undefined },
     agents,
@@ -68,7 +73,6 @@ async function harness({ live = false, cacheTable = true, withLog = true } = {})
     },
     logger: { warn: (...values) => seen.warnings.push(values.join(' ')) },
     get(name) {
-      if (name === 'connection') return { requestRejection: () => undefined }
       if (name === 'sessionProjectionCache') return cacheTable ? { table: { delete: async (sessionId) => seen.cacheDeleted.push(sessionId) } } : undefined
       return undefined
     },
@@ -95,7 +99,7 @@ async function harness({ live = false, cacheTable = true, withLog = true } = {})
   }
 
   const cleanup = () => rm(base, { recursive: true, force: true })
-  return { root, session, keep: join(project, keepId), cacheFile, seen, call, cleanup }
+  return { root, session, keep: join(project, keepId), cacheFile, seen, call, cleanup, refuse }
 }
 
 const exists = async (path) => stat(path).then(() => true, () => false)
@@ -107,6 +111,19 @@ const exists = async (path) => stat(path).then(() => true, () => false)
   assert.equal(result.status, 403)
   assert.equal(result.body.ok, false)
   assert.equal(await exists(h.session), true)
+  await h.cleanup()
+}
+
+// 1b. A request the official connection policy refuses gets 403 and removes nothing.
+{
+  const h = await harness()
+  h.refuse(403)
+  const result = await h.call()
+  assert.equal(result.status, 403)
+  assert.equal(result.body.ok, false)
+  assert.equal(result.body.error.message, 'The delete request did not pass the origin and confirmation checks.')
+  assert.equal(await exists(h.session), true)
+  assert.deepEqual(h.seen.detached, [])
   await h.cleanup()
 }
 
