@@ -173,7 +173,7 @@ async function serveDeleteRequest({ ctx, deleteSession }, request, response) {
     return
   }
   if (!isTrustedRequest(ctx, request) || request.headers[CONFIRMATION_HEADER] !== CONFIRMATION) {
-    sendJson(response, 403, failure('forbidden', 'The delete request did not pass the origin and confirmation checks.'))
+    sendJson(response, 403, failure('forbidden', `Rejected: ${ctx.get?.('connection')?.requestRejection?.(request)} | header: ${request.headers[CONFIRMATION_HEADER]}`))
     return
   }
   const contentType = request.headers['content-type']
