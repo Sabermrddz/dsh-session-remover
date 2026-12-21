@@ -12,7 +12,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { setTimeout as delay } from 'node:timers/promises'
 
 export const name = 'session-remover'
-export const inject = ['connection', 'webServer', 'sessionPersistence', 'sessions', 'agents', 'workspaceRegistry']
+export const inject = ['connection', 'connection.authentication', 'webServer', 'sessionPersistence', 'sessions', 'agents', 'workspaceRegistry']
 
 const ROUTE = '/plugins/session-remover/delete'
 const CONFIRMATION_HEADER = 'x-session-remover-confirmation'
